@@ -40,6 +40,23 @@
   .filter button { font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; border-radius:14px; padding:3px 10px; cursor:pointer; }
   .filter button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
   .locked .dec button, .locked .note { pointer-events:none; opacity:.8; }
+  /* Bảng xác nhận trước khi gửi + biên bản sau khi gửi (0148) */
+  .ov { position:fixed; inset:0; background:rgba(17,24,39,.55); z-index:20; overflow:auto; padding:16px; }
+  .sheet { background:#fff; max-width:760px; margin:0 auto; border-radius:14px; padding:18px; }
+  .sheet h2, .receipt h2 { margin:0 0 4px; font-size:19px; }
+  .rtbl { width:100%; border-collapse:collapse; margin:6px 0 12px; font-size:14px; }
+  .rtbl th, .rtbl td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  .rtbl th { background:#f8fafc; font-weight:600; }
+  .rh { margin:12px 0 2px; font-weight:700; } .rh.ok { color:var(--brand); } .rh.no { color:var(--no); }
+  .sheet label { display:block; margin:10px 0 3px; font-weight:600; font-size:14px; }
+  .sheet input[type=text] { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  .agree { display:flex; gap:8px; align-items:flex-start; margin:12px 0; font-size:14px; font-weight:400 !important; }
+  .acts { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .ghost { font:inherit; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:10px 18px; cursor:pointer; }
+  .tip { background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 10px; font-size:13px; margin:10px 0; }
+  .receipt { border:2px solid var(--brand); }
+  .code { font:700 18px/1.2 Consolas, monospace; letter-spacing:2px; color:var(--brand); }
+  @media print { header, .foot, .noprint, main .card:not(.receipt) { display:none !important; } body { background:#fff; } .receipt { border:0; } }
 </style>
 </head>
 <body>
@@ -76,6 +93,25 @@ async function load() {
   $('foot').hidden = locked;
   draw();
 }
+// Danh sách Chọn / Không chọn dạng bảng (dùng cho bảng xác nhận + biên bản)
+function tables() {
+  const showPrice = R.items.some((i) => i.price != null);
+  const tbl = (arr) => `<table class="rtbl"><tr><th>#</th><th>KOC</th><th>Kênh</th>${showPrice ? '<th>Phí đề xuất</th>' : ''}<th>Ghi chú của brand</th></tr>${arr.map((i, n) =>
+    `<tr><td>${n + 1}</td><td>${esc(i.name)}</td><td>${i.tiktok_id ? '@' + esc(i.tiktok_id) : '–'}</td>${showPrice ? `<td>${vnd(i.price)}</td>` : ''}<td>${esc(i.note || '')}</td></tr>`).join('')}</table>`;
+  const ok = R.items.filter((i) => i.decision === 'Chọn'), no = R.items.filter((i) => i.decision === 'Không chọn');
+  return `<div class="rh ok">✔ CHỌN ${ok.length} KOC</div>${ok.length ? tbl(ok) : '<p class="muted">Không chọn KOC nào.</p>'}
+    <div class="rh no">✘ KHÔNG CHỌN ${no.length} KOC</div>${no.length ? tbl(no) : '<p class="muted">–</p>'}`;
+}
+function receiptHtml() {
+  const at = R.submitted_at ? new Date(R.submitted_at).toLocaleString('vi-VN', { hour12: false }) : '';
+  return `<div class="card receipt"><h2>BIÊN BẢN XÁC NHẬN CHỌN KOC</h2>
+    <div class="muted">Dự án <b>${esc(R.project)}</b>${R.brand ? ' · Brand <b>' + esc(R.brand) + '</b>' : ''}</div>
+    <p style="margin:8px 0">Mã xác nhận: <span class="code">${esc(R.receipt_code || '—')}</span><br>
+      Người xác nhận: <b>${esc(R.confirmed_by || '(không ghi)')}</b>${R.confirmed_contact ? ' · ' + esc(R.confirmed_contact) : ''}<br>Gửi lúc: <b>${esc(at)}</b></p>
+    ${tables()}
+    <p class="muted">Kết quả đã lưu trên máy chủ, không sửa được. Mở lại link này bất cứ lúc nào để xem biên bản.</p>
+    <div class="acts noprint"><button class="primary" onclick="window.print()">In / Lưu PDF</button></div></div>`;
+}
 function counts() { const c = { 'Chọn': 0, 'Không chọn': 0, 'Cân nhắc': 0, '': 0 }; R.items.forEach((i) => c[i.decision || '']++); return c; }
 function draw() {
   const c = counts();
@@ -102,6 +138,7 @@ function draw() {
   const left = R.items.filter((i) => !i.decision || i.decision === 'Cân nhắc').length;
   $('submit').disabled = left > 0;
   $('submit').textContent = left ? `Còn ${left} KOC chưa chọn / không chọn` : 'Gửi kết quả';
+  if (R.status === 'done') $('list').insertAdjacentHTML('afterbegin', receiptHtml());
 }
 // Tự lưu nháp 1,5 giây sau lần bấm cuối (đóng trang mở lại vẫn còn)
 function queueSave() { dirty = true; $('saved').textContent = 'Đang lưu…'; clearTimeout(timer); timer = setTimeout(save, 1500); }
@@ -109,13 +146,34 @@ async function save() {
   try { await call('save', { items: R.items.map((i) => ({ id: i.id, decision: i.decision || '', note: i.note || '' })) }); dirty = false; $('saved').textContent = 'Đã lưu nháp ' + new Date().toLocaleTimeString('vi-VN'); }
   catch (e) { $('saved').innerHTML = `<span class="err">Chưa lưu được: ${esc(e.message)}</span>`; }
 }
-$('submit').onclick = async () => {
-  const c = counts();
-  if (!confirm(`Gửi kết quả: chọn ${c['Chọn']} KOC, không chọn ${c['Không chọn']} KOC?\nSau khi gửi không sửa được nữa.`)) return;
-  $('submit').disabled = true;
-  try { clearTimeout(timer); const r = await call('submit', { items: R.items.map((i) => ({ id: i.id, decision: i.decision || '', note: i.note || '' })) });
-    await load(); $('list').insertAdjacentHTML('afterbegin', `<div class="card"><b>Đã gửi kết quả.</b> Chọn ${r.result.chon} KOC, không chọn ${r.result.khong} KOC. Cảm ơn anh/chị!</div>`); }
-  catch (e) { $('submit').disabled = false; alert(e.message); }
+// Gửi: hiện BẢNG XÁC NHẬN (danh sách + tên người xác nhận) → brand kiểm tra, chụp lại → Xác nhận gửi
+const CONFIRM_ID = '00000000-0000-0000-0000-000000000000';
+$('submit').onclick = () => {
+  const c = counts(); const saved = JSON.parse(localStorage.getItem('whb.brandBy') || '{}');
+  const ov = document.createElement('div'); ov.className = 'ov';
+  ov.innerHTML = `<div class="sheet"><h2>Xác nhận kết quả chọn KOC</h2>
+    <div class="muted">Dự án <b>${esc(R.project)}</b>${R.brand ? ' · Brand <b>' + esc(R.brand) + '</b>' : ''} · ${new Date().toLocaleString('vi-VN', { hour12: false })}</div>
+    <div class="tip">Anh/chị kiểm tra kỹ danh sách dưới đây (có thể <b>chụp màn hình</b> để lưu). Sau khi bấm <b>Xác nhận gửi</b>, kết quả <b>không sửa được</b> và KOC được chọn sẽ được agency liên hệ booking ngay.</div>
+    ${tables()}
+    <label>Họ tên người xác nhận *</label><input type="text" id="cfBy" maxlength="100" placeholder="VD: Nguyễn Văn A" value="${esc(saved.by || '')}">
+    <label>SĐT / chức vụ (không bắt buộc)</label><input type="text" id="cfCt" maxlength="150" placeholder="VD: Brand manager · 09xx xxx xxx" value="${esc(saved.contact || '')}">
+    <label class="agree"><input type="checkbox" id="cfOk"> <span>Tôi đã kiểm tra và xác nhận <b>chọn ${c['Chọn']} KOC</b>, <b>không chọn ${c['Không chọn']} KOC</b> như bảng trên.</span></label>
+    <div class="err" id="cfErr"></div>
+    <div class="acts"><button class="ghost" id="cfBack">← Quay lại sửa</button><button class="primary" id="cfGo" disabled>Xác nhận gửi</button></div></div>`;
+  document.body.appendChild(ov);
+  const chk = () => { $('cfGo').disabled = !($('cfOk').checked && $('cfBy').value.trim().length >= 2); };
+  $('cfOk').onchange = chk; $('cfBy').oninput = chk;
+  $('cfBack').onclick = () => ov.remove();
+  $('cfGo').onclick = async () => {
+    const by = $('cfBy').value.trim(), contact = $('cfCt').value.trim();
+    $('cfGo').disabled = true; $('cfErr').textContent = '';
+    try {
+      localStorage.setItem('whb.brandBy', JSON.stringify({ by, contact }));
+      clearTimeout(timer);
+      await call('submit', { items: [{ id: CONFIRM_ID, decision: '', note: JSON.stringify({ by, contact }) }].concat(R.items.map((i) => ({ id: i.id, decision: i.decision || '', note: i.note || '' }))) });
+      dirty = false; ov.remove(); await load(); window.scrollTo(0, 0);
+    } catch (e) { $('cfErr').textContent = e.message; chk(); }
+  };
 };
 window.addEventListener('beforeunload', (e) => { if (dirty) { save(); e.preventDefault(); } });
 window.addEventListener('hashchange', () => location.reload());
